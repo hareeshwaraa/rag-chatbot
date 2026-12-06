@@ -5,9 +5,9 @@ on:
   push:
     paths:
       - ".github/**"
-      - "serve/src/**"
-      - "serve/pyproject.toml"
-      - "serve/uv.lock"
+      - "rag_chatbot/**"
+      - "pyproject.toml"
+      - "uv.lock"
 
   workflow_dispatch:
 
@@ -28,7 +28,7 @@ jobs:
 
   py-serve:
     runs-on: ubuntu-latest
-    needs: build # Ensures this job runs after 'build' job is completed
+    needs: build
     steps:
       - name: Check out
         uses: actions/checkout@v4

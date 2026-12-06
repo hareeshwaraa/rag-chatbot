@@ -1,7 +1,7 @@
 [project]
 name = "rag-chatbot"
 version = "0.1.0"
-description = "Local-first multi-PDF RAG chatbot powered by LlamaIndex, Ollama/OpenAI, HuggingFace embeddings, hybrid BM25+vector retrieval with reranking, and a Gradio UI."
+description = "Local-first multi-document RAG chatbot with ChromaDB persistence, LlamaIndex hybrid BM25+vector retrieval, page-level citations, and a Gradio UI."
 authors = [{ name = "Võ Đình Đạt", email = "vodinhdat03@gmail.com" }]
 requires-python = ">=3.11"
 readme = "README.md"
@@ -39,6 +39,7 @@ build-backend = "hatchling.build"
 
 [tool.deptry.per_rule_ignores]
 DEP002 = ["sentence-transformers"]
+DEP003 = ["chromadb"]
 
 [tool.ruff]
 # Exclude a variety of commonly ignored directories.

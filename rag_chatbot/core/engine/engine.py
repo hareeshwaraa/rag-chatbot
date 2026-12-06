@@ -1,8 +1,9 @@
-from llama_index.core.chat_engine import CondensePlusContextChatEngine, SimpleChatEngine
-from llama_index.core.memory import ChatMemoryBuffer
-from llama_index.core.llms.llm import LLM
-from llama_index.core.schema import BaseNode
 from typing import List
+from llama_index.core import VectorStoreIndex
+from llama_index.core.chat_engine import CondensePlusContextChatEngine, SimpleChatEngine
+from llama_index.core.llms.llm import LLM
+from llama_index.core.memory import ChatMemoryBuffer
+from llama_index.core.schema import BaseNode
 from .retriever import LocalRetriever
 from ...setting import RAGSettings
 
@@ -13,7 +14,7 @@ class LocalChatEngine:
     ):
         super().__init__()
         self._setting = setting or RAGSettings()
-        self._retriever = LocalRetriever(self._setting)
+        self._retriever = LocalRetriever(self._setting, host=host)
         self._host = host
 
     def set_engine(
@@ -21,6 +22,7 @@ class LocalChatEngine:
         llm: LLM,
         nodes: List[BaseNode],
         language: str = "eng",
+        vector_index: VectorStoreIndex | None = None,
     ) -> CondensePlusContextChatEngine | SimpleChatEngine:
         # Normal chat engine
         if len(nodes) == 0:
@@ -33,7 +35,10 @@ class LocalChatEngine:
 
         # Chat engine with documents
         retriever = self._retriever.get_retrievers(
-            llm=llm, language=language, nodes=nodes
+            llm=llm,
+            language=language,
+            nodes=nodes,
+            vector_index=vector_index,
         )
         return CondensePlusContextChatEngine.from_defaults(
             retriever=retriever,

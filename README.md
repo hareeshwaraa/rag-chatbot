@@ -2,14 +2,14 @@
 
 # 🤖 Local RAG Chatbot
 
-**Chat privately with multiple PDFs and documents locally using LlamaIndex, Ollama, HuggingFace, and Gradio.**
+**Chat privately with PDFs, Markdown, text, and CSV documents using LlamaIndex, persistent ChromaDB, Ollama/OpenAI, and a citation-aware Gradio UI.**
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![LlamaIndex](https://img.shields.io/badge/LlamaIndex-0.10-6D28D9?style=for-the-badge)](https://www.llamaindex.ai/)
+[![ChromaDB](https://img.shields.io/badge/ChromaDB-Persistent-F59E0B?style=for-the-badge)](https://www.trychroma.com/)
 [![Gradio](https://img.shields.io/badge/Gradio-UI-F97316?style=for-the-badge&logo=gradio&logoColor=white)](https://www.gradio.app/)
 [![Ollama](https://img.shields.io/badge/Ollama-Local%20LLM-111827?style=for-the-badge)](https://ollama.com/)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://www.docker.com/)
-[![License](https://img.shields.io/badge/License-Apache%202.0-10B981?style=for-the-badge)](LICENSE)
 
 <br />
 
@@ -31,41 +31,44 @@
   - [1. Local Setup (Recommended with `uv`)](#1-local-setup-recommended-with-uv)
   - [2. Docker & Docker Compose](#2-docker--docker-compose)
   - [3. Kaggle Notebook](#3-kaggle-notebook)
-- [📊 Evaluation Suite](#-evaluation-suite)
+- [📊 Evaluation & Testing](#-evaluation--testing)
 - [🧰 Development & Makefile Commands](#-development--makefile-commands)
-- [🌿 Branching Strategy](#-branching-strategy)
-- [📄 License](#-license)
 
 ---
 
 ## ✨ Overview
 
-**Local RAG Chatbot** is an end-to-end Retrieval-Augmented Generation (RAG) application built to run locally or in containerized environments. Upload one or multiple documents, automatically chunk and embed them into a searchable vector and keyword index, and query them through a clean, streaming **Gradio** web interface.
+**Local RAG Chatbot** is an end-to-end Retrieval-Augmented Generation (RAG) application built to run locally or in containerized environments. Upload documents in `.pdf`, `.md`, `.txt`, or `.csv` formats, index them into a **persistent ChromaDB vector store**, and query them through a streaming **Gradio** web interface complete with **page-level source citations**, **relevance scores**, **live runtime tuning**, and **Markdown chat exports**.
 
-It supports both fully offline execution via **Ollama** + **HuggingFace** models and cloud inference via **OpenAI** models, while automatically selecting between multi-query fusion and two-stage reranking based on query clarity.
+It supports both fully offline execution via **Ollama** + **HuggingFace** models and cloud inference via **OpenAI** models, while automatically selecting between multi-query fusion and two-stage cross-encoder reranking based on query clarity.
 
 ---
 
 ## ⭐️ Key Features
 
-- **📄 Multi-Document Ingestion**: Upload multiple `.pdf`, `.txt`, and `.csv` files directly from the UI. PDFs are extracted via **PyMuPDF (`fitz`)**, cleaned/normalized, split into chunks with `SentenceSplitter`, and cached in memory per filename to avoid duplicate processing.
-- **🔀 Adaptive Hybrid Router Retrieval**: Automatically routes queries with `LLMSingleSelector` between:
-  - **Query Fusion Retriever** (`QueryFusionRetriever` + `BM25Retriever` + `VectorIndexRetriever` with LLM query expansion) for ambiguous or underspecified queries.
-  - **Two-Stage Retriever** (`TwoStageRetriever` combining `BM25Retriever` + `VectorIndexRetriever` + `SentenceTransformerRerank`) for clear, direct queries.
-  - Falls back to standard `VectorIndexRetriever` when the ingested corpus contains fewer nodes than `top_k_rerank`.
-- **🤖 Flexible LLM Support (Local & Cloud)**:
-  - **Ollama**: Auto-starts `ollama serve` locally on port `11434` if not running, checks installed models, and lets you pull models with live download progress right from the Gradio UI.
-  - **OpenAI**: Seamless switching to `gpt-3.5-turbo`, `gpt-4`, `gpt-4o`, or `gpt-4-turbo`.
-- **💬 Dual Interaction Modes**:
-  - **QA Mode**: Single-turn document-grounded question answering without prior chat memory bias.
-  - **Chat Mode**: Context-aware multi-turn conversations powered by `CondensePlusContextChatEngine` and `ChatMemoryBuffer`.
-- **🌐 Bilingual Support**: Built-in English (`eng`) and Vietnamese (`vi`) system prompts, context templates, query-condensing prompts, and query-generation prompts.
-- **🖥️ Rich Gradio Interface**:
-  - **Interface Tab**: Collapsible settings sidebar, live status indicator, model selector/puller, document upload & reset controls, streaming responses, and `Undo` / `Clear` / `Reset` actions.
-  - **Setting Tab**: Live-editable System Prompt for custom assistant behavior.
-  - **Output Tab**: Real-time application and LlamaIndex trace logs (`logging.log`).
-- **📈 Built-in RAG Evaluation**: Includes a synthetic QA dataset generator (`QAGenerator`) and async evaluation pipeline (`RAGPipelineEvaluator`) measuring retriever (`Hit Rate`, `MRR`) and generator (`Faithfulness`, `Answer Relevancy`, `Context Relevancy`) quality.
-- **🐳 Ready for Local, Docker, Ngrok & Kaggle**: Run locally with `uv`, deploy multi-container stacks (`app`, `chromadb`, `ollama`) with Docker Compose, expose via Ngrok (`--ngrok`), or launch on Kaggle GPUs.
+- **📄 Format-Aware Multi-Document Ingestion**:
+  - **PDF (`.pdf`)**: Page-by-page extraction via **PyMuPDF (`fitz`)** preserving `file_name` and `page_label` metadata for accurate page-level citations.
+  - **Markdown & Text (`.md`, `.txt`)**: Clean UTF-8 text loading and normalization.
+  - **Structured Tables (`.csv`)**: Row-wise `column: value` serialization via **Pandas** so tabular records retrieve cleanly.
+  - Cross-platform path handling (`os.path.basename`) and per-file node caching.
+- **💾 Persistent ChromaDB Vector Store**:
+  - Stores and loads embeddings using **ChromaDB** (`chromadb.PersistentClient` locally in `data/chroma`, or `chromadb.HttpClient` against the `chromadb` service in Docker Compose with automatic fallback).
+- **📌 Inline Source Citations & Relevance Scores**:
+  - Automatically extracts `source_nodes` after streaming completes and appends deduplicated citations (`file_name`, PDF page number `p.N`, retrieval score, and text excerpt), toggleable via **Show Source Citations**.
+- **🔀 Adaptive Hybrid Router Retrieval**:
+  - Routes queries with `LLMSingleSelector` between:
+    - **Query Fusion Retriever** (`QueryFusionRetriever` + `BM25Retriever` + `VectorIndexRetriever` with LLM query expansion) for ambiguous queries.
+    - **Two-Stage Retriever** (`TwoStageRetriever` combining `BM25Retriever` + `VectorIndexRetriever` + `SentenceTransformerRerank`) for clear queries.
+    - Falls back to standard `VectorIndexRetriever` when node count is within `top_k_rerank`.
+- **🤖 Dynamic Model Discovery & Pulling (Local & Cloud)**:
+  - Queries local **Ollama** (`/api/tags`) to auto-populate installed models with a one-click **Refresh (`↻`)** button, supports pulling new models with live progress, and supports **OpenAI** models (`gpt-3.5-turbo`, `gpt-4`, `gpt-4o`, `gpt-4-turbo`).
+- **🎛️ Live Runtime Tuning & Chat Export**:
+  - **Indexed Corpus Counter**: Displays active file and chunk counts in the sidebar.
+  - **Setting Tab**: Edit the **System Prompt** and tune **LLM Temperature** (`0.0–1.0`) and **Top-K Reranked Chunks** (`1–15`) at runtime without restarting.
+  - **Export MD**: Download the full conversation (including citations) as a formatted Markdown file.
+  - **Output Tab**: Live-streaming execution and LlamaIndex logs (`logging.log`).
+- **🌐 Bilingual Support**: English (`eng`) and Vietnamese (`vi`) prompt templates for QA, condensed chat history, query generation, and retriever selection.
+- **📈 Evaluation & Unit Test Suite**: Synthetic QA generation (`QAGenerator`), retriever/generator benchmarking (`RAGPipelineEvaluator`), and `pytest` unit tests (`rag_chatbot/test/test.py`).
 
 ---
 
@@ -81,18 +84,19 @@ It supports both fully offline execution via **Ollama** + **HuggingFace** models
 
 ```mermaid
 flowchart LR
-    A[PDF / TXT / CSV Upload] --> B[PyMuPDF + Text Normalization]
+    A[PDF / MD / TXT / CSV Upload] --> B[Format-Aware Loader<br/>PyMuPDF · UTF-8 · Pandas]
     B --> C[SentenceSplitter Chunking]
     C --> D[HuggingFace Embeddings<br/>BAAI/bge-large-en-v1.5]
-    D --> E{Node Count > top_k_rerank?}
-    E -- No --> F[VectorIndexRetriever]
-    E -- Yes --> G[RouterRetriever<br/>LLMSingleSelector]
-    G -- Ambiguous Query --> H[QueryFusionRetriever<br/>BM25 + Vector + Multi-Query Gen]
-    G -- Clear Query --> I[TwoStageRetriever<br/>BM25 + Vector + BGE Reranker]
-    F --> J[CondensePlusContextChatEngine]
-    H --> J
-    I --> J
-    J --> K[Streaming Gradio Response]
+    D --> E[(ChromaDB Vector Store<br/>Local / HttpClient)]
+    E --> F{Node Count > top_k_rerank?}
+    F -- No --> G[VectorIndexRetriever]
+    F -- Yes --> H[RouterRetriever<br/>LLMSingleSelector]
+    H -- Ambiguous Query --> I[QueryFusionRetriever<br/>BM25 + Vector + Multi-Query Gen]
+    H -- Clear Query --> J[TwoStageRetriever<br/>BM25 + Vector + BGE Reranker]
+    G --> K[CondensePlusContextChatEngine]
+    I --> K
+    J --> K
+    K --> L[Streaming Gradio Answer +<br/>Page-Level Citations & MD Export]
 ```
 
 ---
@@ -102,13 +106,13 @@ flowchart LR
 | Layer | Technology |
 | :--- | :--- |
 | **Orchestration** | LlamaIndex (`llama-index`, `llama-index-retrievers-bm25`) |
+| **Vector Store** | ChromaDB (`chromadb`, `llama-index-vector-stores-chroma`) |
 | **Local LLM Runtime** | Ollama (`llama3:8b-instruct-q8_0` / `llama3.1:8b-instruct-q8_0` / custom models) |
 | **Cloud LLM (Optional)** | OpenAI (`gpt-3.5-turbo`, `gpt-4`, `gpt-4o`, `gpt-4-turbo`) |
 | **Embeddings** | HuggingFace (`BAAI/bge-large-en-v1.5`) or OpenAI (`text-embedding-ada-002`) |
 | **Reranker** | Cross-Encoder (`BAAI/bge-reranker-large`) via `SentenceTransformerRerank` |
-| **PDF Processing** | PyMuPDF (`fitz`) |
-| **Vector Storage** | LlamaIndex `VectorStoreIndex` / ChromaDB service in Docker Compose |
-| **Web UI** | Gradio (`gradio<5`) with custom theme & CSS |
+| **Document Parsing** | PyMuPDF (`fitz`) for PDFs, Pandas for CSVs, UTF-8 reader for TXT/MD |
+| **Web UI** | Gradio (`gradio<5`) with custom light theme, live sliders, and Markdown export |
 | **Package & Env Management** | `uv` + `pyproject.toml` + `uv.lock` |
 | **Code Quality & CI** | Ruff, Deptry, Pytest, Makefile, GitHub Actions |
 
@@ -119,7 +123,7 @@ flowchart LR
 ```text
 rag-chatbot/
 ├── .github/
-│   ├── actions/build-python/action.yaml   # Composite uv + make check action
+│   ├── actions/build-python/action.yaml   # Composite uv + make check + pytest action
 │   └── workflows/ci.yaml                  # GitHub Actions CI pipeline
 ├── assets/                                # UI avatars, demo screenshot & architecture SVGs
 ├── notebooks/
@@ -129,27 +133,27 @@ rag-chatbot/
 │   ├── __main__.py                        # CLI entry point (--host, --share)
 │   ├── logger.py                          # Stdout-to-file logger for the UI Output tab
 │   ├── ollama.py                          # Async Ollama server launcher & port checker
-│   ├── pipeline.py                        # Core LocalRAGPipeline orchestrator
+│   ├── pipeline.py                        # LocalRAGPipeline orchestrator & citation formatter
 │   ├── core/
 │   │   ├── embedding/embedding.py         # HuggingFace / OpenAI embedding loader
 │   │   ├── engine/
 │   │   │   ├── engine.py                  # SimpleChatEngine & CondensePlusContextChatEngine
 │   │   │   └── retriever.py               # TwoStageRetriever, QueryFusion & RouterRetriever
-│   │   ├── ingestion/ingestion.py         # PyMuPDF text extraction, cleaning & chunking
-│   │   ├── model/model.py                 # Ollama & OpenAI LLM wrapper + model pulling
+│   │   ├── ingestion/ingestion.py         # Format-aware loader (.pdf/.md/.txt/.csv) & chunker
+│   │   ├── model/model.py                 # Ollama & OpenAI LLM wrapper + model discovery/pull
 │   │   ├── prompt/
 │   │   │   ├── qa_prompt.py               # English & Vietnamese system/context prompts
 │   │   │   ├── query_gen_prompt.py        # Multi-query generation templates
 │   │   │   └── select_prompt.py           # Retriever tool selection prompt
-│   │   └── vector_store/vector_store.py   # Vector index wrapper
+│   │   └── vector_store/vector_store.py   # Persistent ChromaDB client & VectorStoreIndex
 │   ├── eval/
 │   │   ├── qa_generator.py                # Synthetic QA pair dataset generator
 │   │   └── __main__.py                    # Retriever & generator evaluation CLI
 │   ├── setting/setting.py                 # Pydantic settings (Ollama, Retriever, Ingestion, Storage)
-│   ├── test/test.py                       # Test scaffold
+│   ├── test/test.py                       # Pytest unit test suite
 │   └── ui/
 │       ├── theme.py                       # Custom Gradio light-mode JS & CSS styling
-│       └── ui.py                          # Gradio Blocks interface & event callbacks
+│       └── ui.py                          # Gradio Blocks UI, citations, tuning & MD export
 ├── scripts/
 │   ├── install.sh                         # App install script
 │   ├── install_extra.sh                   # Installs Ollama, Ngrok, uv & syncs dependencies
@@ -158,50 +162,26 @@ rag-chatbot/
 ├── docker-compose.yml                     # Multi-service setup (app, chromadb, ollama)
 ├── Makefile                               # Format, lint, deptry, build & clean tasks
 ├── pyproject.toml                         # Dependencies & tool configuration
-├── uv.lock                                # Locked dependency graph
-└── LICENSE                                # Apache License 2.0
+└── uv.lock                                # Locked dependency graph
 ```
 
 ---
 
 ## ⚙️ Configuration
 
-All pipeline parameters are centrally defined in [`rag_chatbot/setting/setting.py`](rag_chatbot/setting/setting.py) using Pydantic models:
+All pipeline parameters are centrally defined in [`rag_chatbot/setting/setting.py`](rag_chatbot/setting/setting.py) using Pydantic models (`OllamaSettings`, `RetrieverSettings`, `IngestionSettings`, `StorageSettings`). Key defaults include:
 
-<details>
-<summary><strong>Click to view default settings across Ollama, Retriever, Ingestion, and Storage</strong></summary>
-
-### `OllamaSettings`
-| Setting | Default | Description |
-| :--- | :--- | :--- |
-| `llm` | `llama3:8b-instruct-q8_0` | Default LLM identifier |
-| `port` | `11434` | Ollama API port |
-| `context_window` | `8000` | Model context window size |
-| `chat_token_limit` | `4000` | Conversation memory token budget |
-| `temperature` | `0.1` | Sampling temperature |
-| `top_k` / `top_p` | `40` / `0.9` | Top-K and nucleus sampling parameters |
-| `repeat_penalty` | `1.1` | Repetition penalty |
-| `request_timeout` | `300` | Request timeout in seconds |
-
-### `RetrieverSettings`
-| Setting | Default | Description |
-| :--- | :--- | :--- |
-| `num_queries` | `5` | Queries generated by `QueryFusionRetriever` |
-| `similarity_top_k` | `20` | Candidate chunks fetched per retriever |
-| `retriever_weights` | `[0.4, 0.6]` | BM25 vs. Vector fusion weights |
-| `top_k_rerank` | `6` | Final chunks kept after reranking |
-| `rerank_llm` | `BAAI/bge-reranker-large` | Cross-encoder reranker model |
-| `fusion_mode` | `dist_based_score` | Fusion scoring mode |
-
-### `IngestionSettings`
-| Setting | Default | Description |
-| :--- | :--- | :--- |
-| `embed_llm` | `BAAI/bge-large-en-v1.5` | HuggingFace embedding model |
-| `embed_batch_size` | `8` | Embedding batch size |
-| `cache_folder` | `data/huggingface` | Local model cache directory |
-| `chunk_size` / `chunk_overlap` | `512` / `32` | `SentenceSplitter` chunk size and overlap |
-
-</details>
+| Group | Setting | Default | Description |
+| :--- | :--- | :--- | :--- |
+| **Ollama** | `llm` | `llama3:8b-instruct-q8_0` | Default Ollama model |
+| **Ollama** | `port` / `context_window` | `11434` / `8000` | Server port & context window |
+| **Ollama** | `temperature` / `chat_token_limit` | `0.1` / `4000` | Default temperature (tunable in UI) & memory limit |
+| **Retriever** | `num_queries` / `similarity_top_k` | `5` / `20` | Multi-query count & top-k candidates |
+| **Retriever** | `retriever_weights` | `[0.4, 0.6]` | BM25 vs. Vector fusion weights |
+| **Retriever** | `top_k_rerank` / `rerank_llm` | `6` / `BAAI/bge-reranker-large` | Reranked chunks kept (tunable in UI) & reranker |
+| **Ingestion** | `embed_llm` | `BAAI/bge-large-en-v1.5` | HuggingFace embedding model |
+| **Ingestion** | `chunk_size` / `chunk_overlap` | `512` / `32` | `SentenceSplitter` chunk size & overlap |
+| **Storage** | `persist_dir_chroma` / `collection_name` | `data/chroma` / `collection` | Local ChromaDB persistence path & collection |
 
 ---
 
@@ -219,42 +199,21 @@ All pipeline parameters are centrally defined in [`rag_chatbot/setting/setting.p
 
 ### 1. Local Setup (Recommended with `uv`)
 
-#### Clone the repository
-
 ```bash
 git clone https://github.com/hareeshwaraa/rag-chatbot.git
 cd rag-chatbot
-```
-
-#### Install dependencies
-
-Using `uv` directly:
-
-```bash
 uv sync --locked
-```
-
-Or on Linux, install Ollama, Ngrok, `uv`, and project dependencies together:
-
-```bash
-bash ./scripts/install_extra.sh
-```
-
-#### Run the application
-
-```bash
 uv run python -m rag_chatbot --host localhost
 ```
 
-Or using the helper script (add `--ngrok` to expose a public tunnel):
+Or on Linux, use the setup & launch scripts:
 
 ```bash
-bash ./scripts/run.sh
-# With Ngrok:
-bash ./scripts/run.sh --ngrok
+bash ./scripts/install_extra.sh
+bash ./scripts/run.sh            # or: bash ./scripts/run.sh --ngrok
 ```
 
-Open your browser at **`http://localhost:7860/`** (or `http://0.0.0.0:7860/` / the Gradio/Ngrok URL printed in the terminal).
+Open **`http://localhost:7860/`** (or the Ngrok URL if enabled).
 
 ---
 
@@ -278,9 +237,15 @@ Then open **`http://localhost:7860/`** in your browser.
 
 ---
 
-## 📊 Evaluation Suite
+## 📊 Evaluation & Testing
 
-Evaluate retrieval (`Hit Rate`, `MRR`) and generation (`Faithfulness`, `Answer Relevancy`, `Context Relevancy`) quality using `rag_chatbot.eval`:
+### Run Unit Tests
+
+```bash
+uv run pytest rag_chatbot/test/test.py
+```
+
+### Run RAG Pipeline Benchmarks
 
 ```bash
 # Evaluate retriever strategies (base, bm25, base_rerank, bm25_rerank, router)
@@ -315,23 +280,3 @@ make check     # Run format + lint + deptry
 make build     # Build sdist and wheel into dist/
 make clean     # Remove caches and build artifacts
 ```
-
----
-
-## 🌿 Branching Strategy
-
-| Branch | Purpose |
-| :--- | :--- |
-| `main` | Stable, production-ready codebase and complete documentation |
-| `develop` | Integration branch for ongoing features and improvements |
-| `feat/rag-pipeline` | Core RAG pipeline, ingestion, embeddings, prompts, and hybrid router retriever |
-| `feat/gradio-ui` | Interactive Gradio UI, custom theme, streaming responses, and live logs |
-| `feat/eval-suite` | Synthetic QA dataset generator, RAG evaluation runner, and Kaggle notebook |
-| `chore/docker-ci` | Dockerfile, Docker Compose stack, Makefile, shell scripts, and GitHub Actions CI |
-| `docs/detailed-readme` | Comprehensive documentation and package metadata enhancements |
-
----
-
-## 📄 License
-
-Distributed under the **Apache License 2.0**. See [`LICENSE`](LICENSE) for more information.
