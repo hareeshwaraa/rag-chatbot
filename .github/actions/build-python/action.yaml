@@ -51,3 +51,8 @@ runs:
       working-directory: ${{ inputs.context-directory }}
       run: make check
       shell: bash
+
+    - name: Run Unit Tests
+      working-directory: ${{ inputs.context-directory }}
+      run: uv run pytest rag_chatbot/test/test.py
+      shell: bash

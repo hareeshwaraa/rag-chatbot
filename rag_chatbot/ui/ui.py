@@ -1,15 +1,20 @@
+import json
 import os
 import shutil
-import json
 import sys
+import tempfile
 import time
-import gradio as gr
 from dataclasses import dataclass
+from datetime import datetime
 from typing import ClassVar
+
+import gradio as gr
 from llama_index.core.chat_engine.types import StreamingAgentChatResponse
-from .theme import JS_LIGHT_THEME, CSS
-from ..pipeline import LocalRAGPipeline
+
+from ..core.model.model import OPENAI_MODELS
 from ..logger import Logger
+from ..pipeline import LocalRAGPipeline
+from .theme import CSS, JS_LIGHT_THEME
 
 
 @dataclass
@@ -23,6 +28,7 @@ class DefaultElement:
     SET_MODEL_MESSAGE: str = "You need to choose LLM model 🤖 first!"
     EMPTY_MESSAGE: str = "You need to enter your message!"
     DEFAULT_STATUS: str = "Ready!"
+    DEFAULT_CORPUS_STATUS: str = "No documents indexed"
     CONFIRM_PULL_MODEL_STATUS: str = "Confirm Pull Model!"
     PULL_MODEL_SCUCCESS_STATUS: str = "Pulling model 🤖 completed!"
     PULL_MODEL_FAIL_STATUS: str = "Pulling model 🤖 failed!"
@@ -60,6 +66,7 @@ class LLMResponse:
         message: str,
         history: list[list[str]],
         response: StreamingAgentChatResponse,
+        show_citations: bool = True,
     ):
         answer = []
         for text in response.response_gen:
@@ -69,14 +76,21 @@ class LLMResponse:
                 history + [[message, "".join(answer)]],
                 DefaultElement.ANSWERING_STATUS,
             )
+
+        final_text = "".join(answer)
+        if show_citations:
+            final_text += LocalRAGPipeline.format_sources(response)
+
         yield (
             DefaultElement.DEFAULT_MESSAGE,
-            history + [[message, "".join(answer)]],
+            history + [[message, final_text]],
             DefaultElement.COMPLETED_STATUS,
         )
 
 
 class LocalChatbotUI:
+    SUPPORTED_FILES: ClassVar[list[str]] = [".txt", ".md", ".pdf", ".csv"]
+
     def __init__(
         self,
         pipeline: LocalRAGPipeline,
@@ -89,17 +103,23 @@ class LocalChatbotUI:
         self._logger = logger
         self._host = host
         self._data_dir = os.path.join(os.getcwd(), data_dir)
-        if not os.path.exists(self._data_dir):
-            os.makedirs(self._data_dir, exist_ok=True)
+        os.makedirs(self._data_dir, exist_ok=True)
         self._avatar_images = [
             os.path.join(os.getcwd(), image) for image in avatar_images
         ]
         self._variant = "panel"
         self._llm_response = LLMResponse()
 
+    def _format_corpus_status(self) -> str:
+        summary = self._pipeline.get_corpus_summary()
+        if summary["file_count"] == 0:
+            return DefaultElement.DEFAULT_CORPUS_STATUS
+        return f"{summary['file_count']} file(s) · {summary['chunk_count']} chunk(s)"
+
     def _get_respone(
         self,
         chat_mode: str,
+        show_citations: bool,
         message: dict[str, str],
         chatbot: list[list[str, str]],
         progress=gr.Progress(track_tqdm=True),
@@ -113,15 +133,26 @@ class LocalChatbotUI:
         else:
             console = sys.stdout
             sys.stdout = self._logger
-            response = self._pipeline.query(chat_mode, message["text"], chatbot)
-            for m in self._llm_response.stream_response(
-                message["text"], chatbot, response
-            ):
-                yield m
-            sys.stdout = console
+            try:
+                response = self._pipeline.query(chat_mode, message["text"], chatbot)
+                for m in self._llm_response.stream_response(
+                    message["text"],
+                    chatbot,
+                    response,
+                    show_citations=show_citations,
+                ):
+                    yield m
+            finally:
+                sys.stdout = console
 
     def _get_confirm_pull_model(self, model: str):
-        if (model in ["gpt-3.5-turbo", "gpt-4"]) or (self._pipeline.check_exist(model)):
+        if not model:
+            return (
+                gr.update(visible=False),
+                gr.update(visible=False),
+                DefaultElement.DEFAULT_STATUS,
+            )
+        if (model in OPENAI_MODELS) or (self._pipeline.check_exist(model)):
             self._change_model(model)
             return (
                 gr.update(visible=False),
@@ -135,16 +166,19 @@ class LocalChatbotUI:
         )
 
     def _pull_model(self, model: str, progress=gr.Progress(track_tqdm=True)):
-        if (model not in ["gpt-3.5-turbo", "gpt-4"]) and not (
-            self._pipeline.check_exist(model)
-        ):
+        if (model not in OPENAI_MODELS) and not (self._pipeline.check_exist(model)):
             response = self._pipeline.pull_model(model)
             if response.status_code == 200:
                 gr.Info(f"Pulling {model}!")
                 for data in response.iter_lines(chunk_size=1):
-                    data = json.loads(data)
-                    if "completed" in data.keys() and "total" in data.keys():
-                        progress(data["completed"] / data["total"], desc="Downloading")
+                    if not data:
+                        continue
+                    payload = json.loads(data)
+                    if "completed" in payload and "total" in payload and payload["total"]:
+                        progress(
+                            payload["completed"] / payload["total"],
+                            desc="Downloading",
+                        )
                     else:
                         progress(0.0)
             else:
@@ -163,6 +197,11 @@ class LocalChatbotUI:
             model,
         )
 
+    def _refresh_models(self):
+        choices = self._pipeline.list_available_models()
+        gr.Info(f"Loaded {len(choices)} model option(s).")
+        return gr.update(choices=choices)
+
     def _change_model(self, model: str):
         if model not in [None, ""]:
             self._pipeline.set_model_name(model)
@@ -175,17 +214,15 @@ class LocalChatbotUI:
         if document in [None, []]:
             if isinstance(list_files, list):
                 return (list_files, DefaultElement.DEFAULT_DOCUMENT)
-            else:
-                if list_files.get("files", None):
-                    return list_files.get("files")
-                return document
-        else:
-            if isinstance(list_files, list):
-                return (document + list_files, DefaultElement.DEFAULT_DOCUMENT)
-            else:
-                if list_files.get("files", None):
-                    return document + list_files.get("files")
-                return document
+            if list_files.get("files", None):
+                return list_files.get("files")
+            return document
+
+        if isinstance(list_files, list):
+            return (document + list_files, DefaultElement.DEFAULT_DOCUMENT)
+        if list_files.get("files", None):
+            return document + list_files.get("files")
+        return document
 
     def _reset_document(self):
         self._pipeline.reset_documents()
@@ -194,6 +231,7 @@ class LocalChatbotUI:
             DefaultElement.DEFAULT_DOCUMENT,
             gr.update(visible=False),
             gr.update(visible=False),
+            DefaultElement.DEFAULT_CORPUS_STATUS,
         )
 
     def _show_document_btn(self, document: list[str]):
@@ -207,7 +245,7 @@ class LocalChatbotUI:
         if self._host == "host.docker.internal":
             input_files = []
             for file_path in document:
-                dest = os.path.join(self._data_dir, file_path.split("/")[-1])
+                dest = os.path.join(self._data_dir, os.path.basename(file_path))
                 shutil.move(src=file_path, dst=dest)
                 input_files.append(dest)
             self._pipeline.store_nodes(input_files=input_files)
@@ -215,12 +253,25 @@ class LocalChatbotUI:
             self._pipeline.store_nodes(input_files=document)
         self._pipeline.set_chat_mode()
         gr.Info("Processing Completed!")
-        return (self._pipeline.get_system_prompt(), DefaultElement.COMPLETED_STATUS)
+        return (
+            self._pipeline.get_system_prompt(),
+            DefaultElement.COMPLETED_STATUS,
+            self._format_corpus_status(),
+        )
 
     def _change_system_prompt(self, sys_prompt: str):
         self._pipeline.set_system_prompt(sys_prompt)
-        self._pipeline.set_chat_mode()
+        self._pipeline.set_chat_mode(sys_prompt)
         gr.Info("System prompt updated!")
+
+    def _apply_runtime_settings(self, temperature: float, top_k_rerank: int):
+        self._pipeline.update_runtime_settings(
+            temperature=temperature,
+            top_k_rerank=top_k_rerank,
+        )
+        gr.Info(
+            f"Updated settings (temperature={temperature:.2f}, top_k_rerank={int(top_k_rerank)})!"
+        )
 
     def _change_language(self, language: str):
         self._pipeline.set_language(language)
@@ -234,6 +285,7 @@ class LocalChatbotUI:
         return DefaultElement.DEFAULT_HISTORY
 
     def _reset_chat(self):
+        self._pipeline.reset_documents()
         self._pipeline.reset_conversation()
         gr.Info("Reset chat!")
         return (
@@ -241,6 +293,7 @@ class LocalChatbotUI:
             DefaultElement.DEFAULT_HISTORY,
             DefaultElement.DEFAULT_DOCUMENT,
             DefaultElement.DEFAULT_STATUS,
+            DefaultElement.DEFAULT_CORPUS_STATUS,
         )
 
     def _clear_chat(self):
@@ -251,6 +304,35 @@ class LocalChatbotUI:
             DefaultElement.DEFAULT_HISTORY,
             DefaultElement.DEFAULT_STATUS,
         )
+
+    def _export_chat(self, history: list[list[str, str]]):
+        if not history:
+            gr.Warning("Nothing to export yet!")
+            return gr.update(visible=False)
+
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        export_path = os.path.join(
+            tempfile.gettempdir(), f"rag_chat_export_{timestamp}.md"
+        )
+        lines = [
+            f"# RAG Chat Export ({datetime.now().strftime('%Y-%m-%d %H:%M:%S')})",
+            f"- **Model**: `{self._pipeline.get_model_name() or 'Not selected'}`",
+            f"- **Corpus**: {self._format_corpus_status()}",
+            "",
+            "---",
+            "",
+        ]
+        for turn_idx, (user_msg, assistant_msg) in enumerate(history, start=1):
+            if user_msg:
+                lines.append(f"### Turn {turn_idx} — User\n{user_msg}\n")
+            if assistant_msg:
+                lines.append(f"### Turn {turn_idx} — Assistant\n{assistant_msg}\n")
+
+        with open(export_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines))
+
+        gr.Info("Chat exported to Markdown!")
+        return gr.update(value=export_path, visible=True)
 
     def _show_hide_setting(self, state):
         state = not state
@@ -278,21 +360,34 @@ class LocalChatbotUI:
                             status = gr.Textbox(
                                 label="Status", value="Ready!", interactive=False
                             )
+                            corpus_status = gr.Textbox(
+                                label="Indexed Corpus",
+                                value=DefaultElement.DEFAULT_CORPUS_STATUS,
+                                interactive=False,
+                            )
                             language = gr.Radio(
                                 label="Language",
                                 choices=["vi", "eng"],
                                 value="eng",
                                 interactive=True,
                             )
-                            model = gr.Dropdown(
-                                label="Choose Model:",
-                                choices=[
-                                    "llama3.1:8b-instruct-q8_0",
-                                ],
-                                value=None,
+                            show_citations = gr.Checkbox(
+                                label="Show Source Citations",
+                                value=True,
                                 interactive=True,
-                                allow_custom_value=True,
                             )
+                            with gr.Row():
+                                model = gr.Dropdown(
+                                    label="Choose Model:",
+                                    choices=self._pipeline.list_available_models(),
+                                    value=None,
+                                    interactive=True,
+                                    allow_custom_value=True,
+                                    scale=4,
+                                )
+                                refresh_models_btn = gr.Button(
+                                    value="↻", min_width=40, scale=1
+                                )
                             with gr.Row():
                                 pull_btn = gr.Button(
                                     value="Pull Model", visible=False, min_width=50
@@ -304,7 +399,7 @@ class LocalChatbotUI:
                             documents = gr.Files(
                                 label="Add Documents",
                                 value=[],
-                                file_types=[".txt", ".pdf", ".csv"],
+                                file_types=self.SUPPORTED_FILES,
                                 file_count="multiple",
                                 height=150,
                                 interactive=True,
@@ -313,7 +408,7 @@ class LocalChatbotUI:
                                 upload_doc_btn = gr.UploadButton(
                                     label="Upload",
                                     value=[],
-                                    file_types=[".txt", ".pdf", ".csv"],
+                                    file_types=self.SUPPORTED_FILES,
                                     file_count="multiple",
                                     min_width=20,
                                     visible=False,
@@ -344,8 +439,8 @@ class LocalChatbotUI:
                             )
                             message = gr.MultimodalTextbox(
                                 value=DefaultElement.DEFAULT_MESSAGE,
-                                placeholder="Enter you message:",
-                                file_types=[".txt", ".pdf", ".csv"],
+                                placeholder="Enter your message:",
+                                file_types=self.SUPPORTED_FILES,
                                 show_label=False,
                                 scale=6,
                                 lines=1,
@@ -360,6 +455,12 @@ class LocalChatbotUI:
                             undo_btn = gr.Button(value="Undo", min_width=20)
                             clear_btn = gr.Button(value="Clear", min_width=20)
                             reset_btn = gr.Button(value="Reset", min_width=20)
+                            export_btn = gr.Button(value="Export MD", min_width=20)
+                        export_file = gr.File(
+                            label="Download Chat Export",
+                            visible=False,
+                            interactive=False,
+                        )
 
             with gr.Tab("Setting"):
                 with gr.Row(variant=self._variant, equal_height=False):
@@ -372,6 +473,24 @@ class LocalChatbotUI:
                             max_lines=50,
                         )
                         sys_prompt_btn = gr.Button(value="Set System Prompt")
+                    with gr.Column():
+                        temperature_slider = gr.Slider(
+                            label="LLM Temperature",
+                            minimum=0.0,
+                            maximum=1.0,
+                            step=0.05,
+                            value=self._pipeline._setting.ollama.temperature,
+                            interactive=True,
+                        )
+                        top_k_slider = gr.Slider(
+                            label="Top-K Reranked Chunks",
+                            minimum=1,
+                            maximum=15,
+                            step=1,
+                            value=self._pipeline._setting.retriever.top_k_rerank,
+                            interactive=True,
+                        )
+                        runtime_btn = gr.Button(value="Apply Generation Settings")
 
             with gr.Tab("Output"):
                 with gr.Row(variant=self._variant):
@@ -383,7 +502,6 @@ class LocalChatbotUI:
                         outputs=[log],
                         every=1,
                         show_progress="hidden",
-                        # scroll_to_output=True,
                     )
 
             clear_btn.click(self._clear_chat, outputs=[message, chatbot, status])
@@ -393,8 +511,13 @@ class LocalChatbotUI:
             )
             undo_btn.click(self._undo_chat, inputs=[chatbot], outputs=[chatbot])
             reset_btn.click(
-                self._reset_chat, outputs=[message, chatbot, documents, status]
+                self._reset_chat,
+                outputs=[message, chatbot, documents, status, corpus_status],
             )
+            export_btn.click(
+                self._export_chat, inputs=[chatbot], outputs=[export_file]
+            )
+            refresh_models_btn.click(self._refresh_models, outputs=[model])
             pull_btn.click(
                 lambda: (gr.update(visible=False), gr.update(visible=False)),
                 outputs=[pull_btn, cancel_btn],
@@ -407,7 +530,7 @@ class LocalChatbotUI:
                 self._upload_document, inputs=[documents, message], outputs=[documents]
             ).then(
                 self._get_respone,
-                inputs=[chat_mode, message, chatbot],
+                inputs=[chat_mode, show_citations, message, chatbot],
                 outputs=[message, chatbot, status],
             )
             language.change(self._change_language, inputs=[language])
@@ -419,7 +542,7 @@ class LocalChatbotUI:
             documents.change(
                 self._processing_document,
                 inputs=[documents],
-                outputs=[system_prompt, status],
+                outputs=[system_prompt, status, corpus_status],
             ).then(
                 self._show_document_btn,
                 inputs=[documents],
@@ -427,6 +550,10 @@ class LocalChatbotUI:
             )
 
             sys_prompt_btn.click(self._change_system_prompt, inputs=[system_prompt])
+            runtime_btn.click(
+                self._apply_runtime_settings,
+                inputs=[temperature_slider, top_k_slider],
+            )
             ui_btn.click(
                 self._show_hide_setting,
                 inputs=[sidebar_state],
@@ -438,7 +565,8 @@ class LocalChatbotUI:
                 outputs=[documents, upload_doc_btn],
             )
             reset_doc_btn.click(
-                self._reset_document, outputs=[documents, upload_doc_btn, reset_doc_btn]
+                self._reset_document,
+                outputs=[documents, upload_doc_btn, reset_doc_btn, corpus_status],
             )
             demo.load(self._welcome, outputs=[message, chatbot, status])
 

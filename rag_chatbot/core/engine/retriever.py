@@ -138,6 +138,7 @@ class LocalRetriever:
         else:
             hybrid_retriever = TwoStageRetriever(
                 retrievers=[bm25_retriever, vector_retriever],
+                setting=self._setting,
                 retriever_weights=self._setting.retriever.retriever_weights,
                 llm=llm,
                 query_gen_prompt=None,
@@ -181,8 +182,9 @@ class LocalRetriever:
         nodes: List[BaseNode],
         llm: LLM | None = None,
         language: str = "eng",
+        vector_index: VectorStoreIndex | None = None,
     ):
-        vector_index = VectorStoreIndex(nodes=nodes)
+        vector_index = vector_index or VectorStoreIndex(nodes=nodes)
         if len(nodes) > self._setting.retriever.top_k_rerank:
             retriever = self._get_router_retriever(vector_index, llm, language)
         else:
