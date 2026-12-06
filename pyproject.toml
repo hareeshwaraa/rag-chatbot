@@ -1,7 +1,7 @@
 [project]
 name = "rag-chatbot"
 version = "0.1.0"
-description = ""
+description = "Local-first multi-PDF RAG chatbot powered by LlamaIndex, Ollama/OpenAI, HuggingFace embeddings, hybrid BM25+vector retrieval with reranking, and a Gradio UI."
 authors = [{ name = "Võ Đình Đạt", email = "vodinhdat03@gmail.com" }]
 requires-python = ">=3.11"
 readme = "README.md"
